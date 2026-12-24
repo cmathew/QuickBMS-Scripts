@@ -1,0 +1,64 @@
+math i = 0
+get BAF_SIZE asize
+for CHUNK_OFF = 0 != BAF_SIZE
+    getdstring CHUNK_NAME 4
+    get CHUNK_SIZE long
+
+    if CHUNK_NAME u== "BANK"
+        # nothing
+    elif CHUNK_NAME u== "WAVE"
+        get DUMMY long  # 7
+        getdstring NAME 0x20
+        get OFFSET long
+        get SIZE  long
+        get DUMMY float # 1.0
+        get DUMMY long  # 0x19
+        get ZERO  long
+        get FREQUENCY long
+        #putarray 0 -1 NAME
+
+        math CHANNELS = 1
+        math BITS = 8
+        string NAME + ".wav"
+        callfunction TOWAV 1
+
+    elif CHUNK_NAME u== "DATA"
+        /*
+        getarray NAME 0 i
+        math i + 1
+        savepos OFFSET
+        xmath SIZE "CHUNK_SIZE - (OFFSET - CHUNK_OFF)"
+        log NAME OFFSET SIZE
+        */
+    endif
+
+    math CHUNK_OFF + CHUNK_SIZE
+    goto CHUNK_OFF
+next
+
+# Requirements: BITS, FREQUENCY, CHANNELS, OFFSET, SIZE and NAME
+startfunction TOWAV
+    set MEMORY_FILE binary "\x52\x49\x46\x46\x00\x00\x00\x00\x57\x41\x56\x45\x66\x6d\x74\x20\x10\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x64\x61\x74\x61\x00\x00\x00\x00"
+
+    set RIFFSIZE long SIZE
+    math RIFFSIZE + 36
+    set BLOCKALIGN long BITS
+    set AVGBYTES long FREQUENCY
+    math BLOCKALIGN / 8
+    math BLOCKALIGN * CHANNELS
+    math AVGBYTES * BLOCKALIGN
+
+    putvarchr MEMORY_FILE 4 RIFFSIZE long
+    putvarchr MEMORY_FILE 20 1 short          # wFormatTag: Microsoft PCM Format (0x0001)
+    putvarchr MEMORY_FILE 22 CHANNELS short   # wChannels
+    putvarchr MEMORY_FILE 24 FREQUENCY long   # dwSamplesPerSec
+    putvarchr MEMORY_FILE 28 AVGBYTES long    # dwAvgBytesPerSec
+    putvarchr MEMORY_FILE 32 BLOCKALIGN short # wBlockAlign
+    putvarchr MEMORY_FILE 34 BITS short       # wBitsPerSample
+    putvarchr MEMORY_FILE 40 SIZE long
+
+    log NAME 0 44 MEMORY_FILE
+    append
+    log NAME OFFSET SIZE
+    append
+endfunction

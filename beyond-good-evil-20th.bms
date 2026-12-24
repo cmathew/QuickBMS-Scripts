@@ -1,0 +1,48 @@
+# BPAK Extractor script 0.1c
+#
+# tested & working with:
+# - Beyond Good & Evil: 20th Anniversary Edition (PS4) - *.pak
+#
+# (c) 2025-02-26 by Alpha23 of ResHax
+# based on https://github.com/bartlomiejduda/Tools/blob/master/NEW%20Tools/Beyond%20Good%20%26%20Evil/Beyond_Good_and_Evil_PAK_BPAK_script.bms
+# script for QuickBMS http://quickbms.aluigi.org
+
+comtype lz4
+idstring "BPAK"
+goto 0xc
+get FILES long
+get OFF_INFO long
+get TOC asize
+math TOC -= OFF_INFO
+goto TOC
+set SHIFT 0x14
+get FSIZE asize
+get FOLDER basename
+for i = 1 <= FILES
+	get COMP byte
+	if COMP = 0
+		get NAMEL long
+		getDstring NAME NAMEL
+		get SIZE long
+		get UNK1 long
+		get UNK2 long
+		get UNK3 long
+		get OFFSET long
+		math OFFSET += SHIFT
+		get UNK4 long
+		string NAME P "%FOLDER%/%NAME%"
+		log NAME OFFSET SIZE
+	elif COMP = 1
+		get NAME_CRC long
+		get SIZE long
+		get CSIZE long
+		get ZERO long # always 0?
+		get UNK long
+		get OFFSET longlong
+		math OFFSET += SHIFT
+		if SIZE != 0
+			string NAME P "%FOLDER%/%NAME_CRC%."
+			clog NAME OFFSET CSIZE SIZE
+		endif
+	endif
+next i
