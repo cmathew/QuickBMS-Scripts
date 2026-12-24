@@ -1,0 +1,206 @@
+# Earthworm Jim 3D (PC / GOG) - textures.dat unpack + repack
+# script for QuickBMS http://quickbms.aluigi.org
+#
+# UNPACK  quickbms.exe ewj3d_textures.bms textures.dat FOLDER
+#         every texture is saved as a DDS file (DXT1 or DXT3)
+#
+# REPACK  quickbms.exe -w -r ewj3d_textures.bms textures.dat FOLDER
+#         (or reimport.bat) builds FOLDER\textures_new.dat from the DDS
+#         files in FOLDER. The input textures.dat is only read, never
+#         changed. Textures with no DDS in FOLDER are copied from the input.
+#         Edited files must be DXT1 or DXT3 DDS. Mipmaps are ignored.
+#
+# Format, little endian:
+#   long  number of slots (1536)
+#   slots: long offset, short width, short height, short bpp, short type
+#          bpp 4 type 7 = DXT1, bpp 8 type 9 = DXT3
+#          all zero = no data (solid colours named "#r,g,b")
+#   names: short length (including the NUL), string, NUL
+#   data:  top mip level only, no padding
+
+endian little
+get SLOTS long
+if SLOTS != 1536
+    print "Error: this doesn't look like Earthworm Jim 3D's textures.dat"
+    cleanexit
+endif
+
+for i = 0 < SLOTS
+    get OFFSET long
+    get WIDTH short
+    get HEIGHT short
+    get BPP short
+    get TYPE short
+    putarray 0 i OFFSET
+    putarray 1 i WIDTH
+    putarray 2 i HEIGHT
+    putarray 3 i BPP
+    putarray 4 i TYPE
+next i
+
+for i = 0 < SLOTS
+    get NAMESZ short
+    getdstring NAME NAMESZ
+    putarray 5 i NAME
+next i
+savepos NAMES_END
+
+if QUICKBMS_REIMPORT != 0
+    reimport 0
+    callfunction REPACK 1
+else
+    callfunction UNPACK 1
+endif
+
+startfunction SLOT_INFO
+    getarray OFFSET 0 i
+    getarray WIDTH  1 i
+    getarray HEIGHT 2 i
+    getarray BPP    3 i
+    getarray TYPE   4 i
+    getarray NAME   5 i
+    xmath SIZE "(WIDTH * HEIGHT * BPP) / 8"
+    if SIZE != 0
+        string NAME l NAME
+        string NAME R ".bmp" ".dds"
+    endif
+endfunction
+
+startfunction UNPACK
+    for i = 0 < SLOTS
+        callfunction SLOT_INFO 1
+        if SIZE != 0
+            if TYPE == 7
+                set FOURCC string "DXT1"
+            elif TYPE == 9
+                set FOURCC string "DXT3"
+            else
+                print "Error: slot %i% has unknown type %TYPE%"
+                cleanexit
+            endif
+
+            # 128 byte DDS header, then the texture
+            log MEMORY_FILE 0 0
+            putvarchr MEMORY_FILE 127 0
+            putvarchr MEMORY_FILE 0x00 0x20534444 long  # "DDS "
+            putvarchr MEMORY_FILE 0x04 124 long
+            putvarchr MEMORY_FILE 0x08 0x00081007 long  # caps, height, width, format, linear size
+            putvarchr MEMORY_FILE 0x0c HEIGHT long
+            putvarchr MEMORY_FILE 0x10 WIDTH long
+            putvarchr MEMORY_FILE 0x14 SIZE long
+            putvarchr MEMORY_FILE 0x4c 32 long
+            putvarchr MEMORY_FILE 0x50 4 long           # fourcc
+            if TYPE == 7
+                putvarchr MEMORY_FILE 0x54 0x31545844 long
+            else
+                putvarchr MEMORY_FILE 0x54 0x33545844 long
+            endif
+            putvarchr MEMORY_FILE 0x6c 0x1000 long
+            append
+            log MEMORY_FILE OFFSET SIZE
+            append
+            xmath TOTAL "128 + SIZE"
+            log NAME 0 TOTAL MEMORY_FILE
+        endif
+    next i
+endfunction
+
+startfunction REPACK
+    math REPLACED = 0
+    math REJECTED = 0
+
+    # MEMORY_FILE2 = header and names, MEMORY_FILE3 = texture data
+    log MEMORY_FILE2 0 NAMES_END
+    log MEMORY_FILE3 0 0
+    math NEW_OFFSET = NAMES_END
+
+    for i = 0 < SLOTS
+        callfunction SLOT_INFO 1
+        if SIZE != 0
+            math SOURCE = 0
+            open "." NAME 1 EXISTS
+            if EXISTS != 0
+                callfunction CHECK_DDS 1
+            endif
+
+            append
+            if SOURCE == 1
+                log MEMORY_FILE3 128 SIZE 1
+            else
+                log MEMORY_FILE3 OFFSET SIZE
+            endif
+            append
+
+            xmath POS "4 + (i * 12)"
+            putvarchr MEMORY_FILE2 POS NEW_OFFSET long
+            math POS + 4
+            putvarchr MEMORY_FILE2 POS WIDTH short
+            math POS + 2
+            putvarchr MEMORY_FILE2 POS HEIGHT short
+            math POS + 2
+            putvarchr MEMORY_FILE2 POS BPP short
+            math POS + 2
+            putvarchr MEMORY_FILE2 POS TYPE short
+            math NEW_OFFSET + SIZE
+        endif
+    next i
+
+    append
+    get DATA_SIZE asize MEMORY_FILE3
+    log MEMORY_FILE2 0 DATA_SIZE MEMORY_FILE3
+    append
+    get TOTAL asize MEMORY_FILE2
+    log "textures_new.dat" 0 TOTAL MEMORY_FILE2
+
+    print "%REPLACED% DDS files packed, %REJECTED% rejected (original texture kept)"
+    print "The new archive is textures_new.dat in the output folder"
+endfunction
+
+# Takes WIDTH, HEIGHT, BPP, TYPE and SIZE from the DDS in file 1 if it's usable
+startfunction CHECK_DDS
+    get DDS_SIZE asize 1
+    math NEW_BPP = 0
+    if DDS_SIZE > 128
+        goto 0 1
+        get MAGIC long 1
+        goto 0x0c 1
+        get NEW_HEIGHT long 1
+        get NEW_WIDTH long 1
+        goto 0x54 1
+        get FOURCC long 1
+        if MAGIC == 0x20534444
+            if FOURCC == 0x31545844
+                math NEW_BPP = 4
+                math NEW_TYPE = 7
+            elif FOURCC == 0x33545844
+                math NEW_BPP = 8
+                math NEW_TYPE = 9
+            endif
+        endif
+    endif
+    if NEW_BPP == 0
+        print "REJECTED %NAME%: not a DXT1 or DXT3 DDS"
+        math REJECTED + 1
+    else
+        xmath NEW_SIZE "(NEW_WIDTH * NEW_HEIGHT * NEW_BPP) / 8"
+        xmath NEEDED "128 + NEW_SIZE"
+        if DDS_SIZE < NEEDED
+            print "REJECTED %NAME%: the DDS is truncated"
+            math REJECTED + 1
+        else
+            if NEW_WIDTH != WIDTH
+                print "NOTE %NAME%: width changed from %WIDTH% to %NEW_WIDTH%"
+            endif
+            if NEW_HEIGHT != HEIGHT
+                print "NOTE %NAME%: height changed from %HEIGHT% to %NEW_HEIGHT%"
+            endif
+            math WIDTH = NEW_WIDTH
+            math HEIGHT = NEW_HEIGHT
+            math BPP = NEW_BPP
+            math TYPE = NEW_TYPE
+            math SIZE = NEW_SIZE
+            math SOURCE = 1
+            math REPLACED + 1
+        endif
+    endif
+endfunction
